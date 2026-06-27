@@ -1,0 +1,132 @@
+import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import { supabase } from '@/lib/supabase';
+
+export interface Plan {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  price: number;
+  currency: string;
+  features: string[];
+  badge: string | null;
+  is_popular: boolean;
+  is_active: boolean;
+  is_free: boolean;
+  sort_order: number;
+  trial_days: number;
+}
+
+export interface Rank {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  icon: string;
+  color: string;
+  bg_color: string;
+  border_color: string;
+  bonus: number;
+  min_affiliates: number;
+  min_volume: number;
+  sort_order: number;
+  is_active: boolean;
+}
+
+interface ConfigState {
+  plans: Plan[];
+  ranks: Rank[];
+  currency: string;
+  currencySymbol: string;
+  exchangeRate: number;
+  company: Record<string, string>;
+  loading: boolean;
+  refresh: () => Promise<void>;
+}
+
+const ConfigContext = createContext<ConfigState>({
+  plans: [],
+  ranks: [],
+  currency: 'PEN',
+  currencySymbol: 'S/',
+  exchangeRate: 3.72,
+  company: {},
+  loading: true,
+  refresh: async () => {},
+});
+
+export function ConfigProvider({ children }: { children: ReactNode }) {
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [ranks, setRanks] = useState<Rank[]>([]);
+  const [currency, setCurrency] = useState('PEN');
+  const [currencySymbol, setCurrencySymbol] = useState('S/');
+  const [exchangeRate, setExchangeRate] = useState(3.72);
+  const [company, setCompany] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async () => {
+    const [plansRes, ranksRes, configRes] = await Promise.all([
+      supabase.from('plans').select('*').order('sort_order'),
+      supabase.from('ranks').select('*').order('sort_order'),
+      supabase.from('system_config').select('key, value'),
+    ]);
+
+    if (plansRes.data) {
+      setPlans(plansRes.data.map((p: any) => ({
+        ...p,
+        features: Array.isArray(p.features) ? p.features : JSON.parse(p.features || '[]'),
+      })));
+    }
+    if (ranksRes.data) setRanks(ranksRes.data as Rank[]);
+    if (configRes.data) {
+      const map: Record<string, string> = {};
+      configRes.data.forEach((r: any) => { map[r.key] = r.value; });
+      if (map.default_currency) setCurrency(map.default_currency);
+      if (map.currency_symbol) setCurrencySymbol(map.currency_symbol);
+      if (map.exchange_rate_usd) setExchangeRate(parseFloat(map.exchange_rate_usd));
+      setCompany(map);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+
+    // Real-time subscriptions
+    const plansChannel = supabase.channel('plans-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'plans' }, () => refresh())
+      .subscribe();
+
+    const ranksChannel = supabase.channel('ranks-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ranks' }, () => refresh())
+      .subscribe();
+
+    const configChannel = supabase.channel('config-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'system_config' }, () => refresh())
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(plansChannel);
+      supabase.removeChannel(ranksChannel);
+      supabase.removeChannel(configChannel);
+    };
+  }, [refresh]);
+
+  return (
+    <ConfigContext.Provider value={{ plans, ranks, currency, currencySymbol, exchangeRate, company, loading, refresh }}>
+      {children}
+    </ConfigContext.Provider>
+  );
+}
+
+export function useConfig() {
+  return useContext(ConfigContext);
+}
+
+export function formatPrice(amount: number, currency: string, symbol: string, rate: number) {
+  if (currency === 'USD') {
+    const usd = Math.round(amount / rate);
+    return `USD ${usd}`;
+  }
+  return `${symbol} ${amount}`;
+}
