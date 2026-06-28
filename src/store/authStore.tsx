@@ -58,11 +58,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     else localStorage.removeItem('mlm360-user');
   };
 
-  const fetchProfile = async (userId: string): Promise<Profile | null> => {
-    const { data } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
-    if (data) {
-      setUser(data as Profile);
-      return data as Profile;
+  const fetchProfile = async (userId: string, retries = 3): Promise<Profile | null> => {
+    for (let i = 0; i < retries; i++) {
+      const { data } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+      if (data) {
+        setUser(data as Profile);
+        return data as Profile;
+      }
+      if (i < retries - 1) {
+        await new Promise(r => setTimeout(r, 500));
+      }
     }
     return null;
   };
@@ -95,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       if (session?.user?.id) {
-        fetchProfile(session.user.id).then((_profile) => {
+        fetchProfile(session.user.id, 5).then((_profile) => {
           clearTimeout(timeoutId);
           setLoading(false);
           const path = window.location.pathname;
@@ -118,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (session?.user?.id) {
         const fromOAuth = sessionStorage.getItem('mlm360-oauth-redirect') === '1';
         if (fromOAuth) sessionStorage.removeItem('mlm360-oauth-redirect');
-        fetchProfile(session.user.id).then((profile) => {
+        fetchProfile(session.user.id, 5).then((profile) => {
           setLoading(false);
           if (event === 'SIGNED_IN') {
             redirectAfterSignIn(profile, fromOAuth);
