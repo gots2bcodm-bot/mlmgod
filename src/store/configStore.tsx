@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 
 export interface Plan {
   id: string;
@@ -65,32 +65,51 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
-    const [plansRes, ranksRes, configRes] = await Promise.all([
-      supabase.from('plans').select('*').order('sort_order'),
-      supabase.from('ranks').select('*').order('sort_order'),
-      supabase.from('system_config').select('key, value'),
-    ]);
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
 
-    if (plansRes.data) {
-      setPlans(plansRes.data.map((p: any) => ({
-        ...p,
-        features: Array.isArray(p.features) ? p.features : JSON.parse(p.features || '[]'),
-      })));
+    try {
+      const [plansRes, ranksRes, configRes] = await Promise.all([
+        supabase.from('plans').select('*').order('sort_order'),
+        supabase.from('ranks').select('*').order('sort_order'),
+        supabase.from('system_config').select('key, value'),
+      ]);
+
+      if (plansRes.data) {
+        setPlans(plansRes.data.map((p: any) => ({
+          ...p,
+          features: Array.isArray(p.features) ? p.features : JSON.parse(p.features || '[]'),
+        })));
+      }
+      if (ranksRes.data) setRanks(ranksRes.data as Rank[]);
+      if (configRes.data) {
+        const map: Record<string, string> = {};
+        configRes.data.forEach((r: any) => { map[r.key] = r.value; });
+        if (map.default_currency) setCurrency(map.default_currency);
+        if (map.currency_symbol) setCurrencySymbol(map.currency_symbol);
+        if (map.exchange_rate_usd) setExchangeRate(parseFloat(map.exchange_rate_usd));
+        setCompany(map);
+      }
+    } catch (error) {
+      console.error('Failed to load config:', error);
+    } finally {
+      setLoading(false);
     }
-    if (ranksRes.data) setRanks(ranksRes.data as Rank[]);
-    if (configRes.data) {
-      const map: Record<string, string> = {};
-      configRes.data.forEach((r: any) => { map[r.key] = r.value; });
-      if (map.default_currency) setCurrency(map.default_currency);
-      if (map.currency_symbol) setCurrencySymbol(map.currency_symbol);
-      if (map.exchange_rate_usd) setExchangeRate(parseFloat(map.exchange_rate_usd));
-      setCompany(map);
-    }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
+    const timeoutId = setTimeout(() => {
+      setLoading(false);
+    }, 5000);
+
     refresh();
+
+    if (!isSupabaseConfigured) {
+      clearTimeout(timeoutId);
+      return;
+    }
 
     // Real-time subscriptions
     const plansChannel = supabase.channel('plans-changes')
@@ -106,6 +125,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       .subscribe();
 
     return () => {
+      clearTimeout(timeoutId);
       supabase.removeChannel(plansChannel);
       supabase.removeChannel(ranksChannel);
       supabase.removeChannel(configChannel);

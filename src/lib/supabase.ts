@@ -1,9 +1,20 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+let supabaseInstance: SupabaseClient;
+
+if (supabaseUrl && supabaseAnonKey) {
+  supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
+} else {
+  console.warn('Missing Supabase environment variables. Using dummy client.');
+  supabaseInstance = createClient('https://placeholder.supabase.co', 'placeholder-key');
+}
+
+export const supabase = supabaseInstance;
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 export type UserRole = 'super_admin' | 'admin' | 'inspector' | 'user' | 'support';
 export type MlmRank = 'bronze' | 'silver' | 'gold' | 'platinum' | 'diamond' | 'crown';

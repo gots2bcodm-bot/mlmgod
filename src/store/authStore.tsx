@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { supabase, type Profile } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured, type Profile } from '@/lib/supabase';
 
 interface AuthState {
   user: Profile | null;
@@ -74,6 +74,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
+
     // Detect OAuth redirect (hash contains access_token)
     if (window.location.hash && window.location.hash.includes('access_token')) {
       sessionStorage.setItem('mlm360-oauth-redirect', '1');
@@ -83,10 +88,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }, 100);
     }
 
+    const timeoutId = setTimeout(() => {
+      setLoading(false);
+    }, 5000);
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       if (session?.user?.id) {
         fetchProfile(session.user.id).then((_profile) => {
+          clearTimeout(timeoutId);
           setLoading(false);
           const path = window.location.pathname;
           if (path === '/login' || path === '/registro') {
@@ -95,8 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         });
       } else {
+        clearTimeout(timeoutId);
         setLoading(false);
       }
+    }).catch(() => {
+      clearTimeout(timeoutId);
+      setLoading(false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -116,7 +130,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      clearTimeout(timeoutId);
+      subscription.unsubscribe();
+    };
   }, []);
 
   return (
