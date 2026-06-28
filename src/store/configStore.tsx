@@ -66,25 +66,46 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     if (!isSupabaseConfigured) {
+      console.warn('Supabase not configured, skipping config load');
       setLoading(false);
       return;
     }
 
     try {
+      console.log('Loading config from Supabase...');
       const [plansRes, ranksRes, configRes] = await Promise.all([
         supabase.from('plans').select('*').order('sort_order'),
         supabase.from('ranks').select('*').order('sort_order'),
         supabase.from('system_config').select('key, value'),
       ]);
 
+      console.log('Plans response:', plansRes);
+      console.log('Ranks response:', ranksRes);
+      console.log('Config response:', configRes);
+
+      if (plansRes.error) {
+        console.error('Error loading plans:', plansRes.error);
+      }
+      if (ranksRes.error) {
+        console.error('Error loading ranks:', ranksRes.error);
+      }
+      if (configRes.error) {
+        console.error('Error loading config:', configRes.error);
+      }
+
       if (plansRes.data) {
+        console.log('Loaded plans:', plansRes.data.length);
         setPlans(plansRes.data.map((p: any) => ({
           ...p,
           features: Array.isArray(p.features) ? p.features : JSON.parse(p.features || '[]'),
         })));
       }
-      if (ranksRes.data) setRanks(ranksRes.data as Rank[]);
+      if (ranksRes.data) {
+        console.log('Loaded ranks:', ranksRes.data.length);
+        setRanks(ranksRes.data as Rank[]);
+      }
       if (configRes.data) {
+        console.log('Loaded config:', configRes.data.length);
         const map: Record<string, string> = {};
         configRes.data.forEach((r: any) => { map[r.key] = r.value; });
         if (map.default_currency) setCurrency(map.default_currency);
