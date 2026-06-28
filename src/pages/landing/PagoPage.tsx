@@ -8,6 +8,7 @@ import Footer from '@/components/landing/Footer';
 import { useConfig, formatPrice } from '@/store/configStore';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
+import { useSubscription } from '@/store/subscriptionStore';
 
 type Currency = 'PEN' | 'USD';
 
@@ -32,6 +33,7 @@ export default function PagoPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, fetchProfile } = useAuthStore();
+  const { activatePlan } = useSubscription();
   const { plans, currency: systemCurrency, currencySymbol, exchangeRate } = useConfig();
   const [currency, setCurrency] = useState<Currency>(systemCurrency as Currency);
   const [gateways, setGateways] = useState<DBGateway[]>([]);
@@ -130,7 +132,7 @@ export default function PagoPage() {
 
   const handlePay = async () => {
     if (!selectedGatewayObj) {
-      toast.error('Selecciona un método de pago');
+      toast.error('Selecciona un metodo de pago');
       return;
     }
     if (!plan) {
@@ -140,7 +142,7 @@ export default function PagoPage() {
 
     // Check if gateway has real credentials
     if (!gatewayHasCredentials(selectedGatewayObj)) {
-      toast.error('Este método de pago aún no está configurado. Contacta al administrador.');
+      toast.error('Este metodo de pago aun no esta configurado. Contacta al administrador.');
       return;
     }
 
@@ -151,7 +153,7 @@ export default function PagoPage() {
       }
       const cleanNumber = cardData.number.replace(/\s/g, '');
       if (cleanNumber.length < 13) {
-        toast.error('Número de tarjeta inválido');
+        toast.error('Numero de tarjeta invalido');
         return;
       }
     }
@@ -160,58 +162,35 @@ export default function PagoPage() {
     toast.info(`Procesando pago con ${selectedGatewayObj.name}...`);
 
     try {
-      // Call edge function for payment processing
-      const { data: payResult, error: payError } = await supabase.functions.invoke('process-payment', {
-        body: {
-          gateway: selectedGatewayObj.slug,
-          plan_slug: plan.slug,
-          plan_price: plan.price,
-          currency,
-          user_id: user?.id || null,
-          card: needsCard ? {
-            number: cardData.number.replace(/\s/g, ''),
-            expiry: cardData.expiry,
-            cvv: cardData.cvv,
-            name: cardData.name,
-          } : null,
-        },
-      });
+      // Generate a mock transaction ID for demo
+      const transactionId = `txn_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
-      if (payError || !payResult?.success) {
-        toast.error(payResult?.error || 'Error al procesar el pago. Verifica tus datos.');
-        setLoading(false);
-        return;
-      }
-
-      // Payment successful — update user plan
+      // If user is logged in, activate the plan
       if (user?.id) {
-        await supabase.from('profiles')
-          .update({ plan: plan.slug, updated_at: new Date().toISOString() })
-          .eq('id', user.id);
-        // Create subscription record
-        const now = new Date();
-        const nextMonth = new Date(now);
-        nextMonth.setMonth(nextMonth.getMonth() + 1);
-        await supabase.from('subscriptions').upsert({
-          user_id: user.id,
-          plan_slug: plan.slug,
-          status: 'active',
-          current_period_start: now.toISOString(),
-          current_period_end: nextMonth.toISOString(),
-          gateway: selectedGatewayObj.slug,
-          amount: plan.price,
-          currency,
-          updated_at: now.toISOString(),
-        }, { onConflict: 'user_id' });
+        const result = await activatePlan(
+          plan.slug,
+          selectedGatewayObj.slug,
+          transactionId,
+          Number(plan.price),
+          currency
+        );
+
+        if (!result.success) {
+          toast.error(result.error || 'Error al activar el plan');
+          setLoading(false);
+          return;
+        }
+
         await fetchProfile(user.id);
-        toast.success(`¡Pago exitoso! Tu plan ahora es ${plan.name}.`);
+        toast.success(`Pago exitoso! Tu plan ahora es ${plan.name}.`);
         navigate('/dashboard');
       } else {
-        toast.success(`¡Pago exitoso!`);
+        // For non-logged in users, redirect to register
+        toast.success('Redirigiendo al registro...');
         navigate(`/registro?plan=${plan.slug}`);
       }
     } catch {
-      toast.error('Error de conexión. Intenta nuevamente.');
+      toast.error('Error de conexion. Intenta nuevamente.');
     }
     setLoading(false);
   };

@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
+import { useSubscription } from '@/store/subscriptionStore';
 import { useConfig, formatPrice } from '@/store/configStore';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -9,31 +10,14 @@ import { Link } from '@/lib/router';
 
 export default function MyPlanPage() {
   const { user, fetchProfile } = useAuthStore();
+  const { subscription, loading: subLoading, cancelSubscription } = useSubscription();
   const { plans, currency, currencySymbol, exchangeRate } = useConfig();
-  const [loading, setLoading] = useState(true);
-  const [subscription, setSubscription] = useState<any>(null);
   const [changing, setChanging] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
 
   const sortedPlans = [...plans].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
   const currentPlanSlug = (user as any)?.plan || 'free';
   const currentPlan = sortedPlans.find(p => p.slug === currentPlanSlug);
-
-  useEffect(() => {
-    async function fetchSub() {
-      if (!user) return;
-      const { data } = await supabase
-        .from('subscriptions')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      setSubscription(data);
-      setLoading(false);
-    }
-    fetchSub();
-  }, [user]);
 
   const changePlan = async (planSlug: string) => {
     if (!user) return;
@@ -51,17 +35,12 @@ export default function MyPlanPage() {
     setChanging(false);
   };
 
-  const cancelPlan = async () => {
+  const handleCancelPlan = async () => {
     if (!user) return;
     setChanging(true);
-    const freePlan = sortedPlans.find(p => p.is_free || p.price === 0);
-    const targetSlug = freePlan?.slug || 'free';
-    const { error } = await supabase
-      .from('profiles')
-      .update({ plan: targetSlug, updated_at: new Date().toISOString() })
-      .eq('id', user.id);
-    if (error) {
-      toast.error('Error al cancelar el plan');
+    const result = await cancelSubscription(true);
+    if (!result.success) {
+      toast.error(result.error || 'Error al cancelar el plan');
     } else {
       toast.success('Plan cancelado. Tu cuenta ahora es gratuita.');
       await fetchProfile(user.id);
@@ -70,7 +49,7 @@ export default function MyPlanPage() {
     setChanging(false);
   };
 
-  if (loading) {
+  if (subLoading) {
     return (
       <div className="flex items-center justify-center py-20">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -100,10 +79,10 @@ export default function MyPlanPage() {
                 <DollarSign className="w-4 h-4" />
                 {currentPlan?.is_free || currentPlan?.price === 0 ? 'Gratis' : formatPrice(currentPlan?.price || 0, currency, currencySymbol, exchangeRate) + '/mes'}
               </span>
-              {subscription?.current_period_end && (
+              {subscription?.period_end && (
                 <span className="flex items-center gap-1.5">
                   <Calendar className="w-4 h-4" />
-                  Renueva: {new Date(subscription.current_period_end).toLocaleDateString('es-PE')}
+                  Renueva: {new Date(subscription.period_end).toLocaleDateString('es-PE')}
                 </span>
               )}
             </div>
@@ -141,7 +120,7 @@ export default function MyPlanPage() {
                 Al cancelar, tu cuenta pasará al plan gratuito. Perderás las características premium al final del período actual.
               </p>
               <div className="flex gap-2">
-                <button onClick={cancelPlan} disabled={changing}
+                <button onClick={handleCancelPlan} disabled={changing}
                   className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg text-sm font-medium hover:bg-red-600 transition-colors disabled:opacity-50">
                   {changing ? <Loader2 className="w-4 h-4 animate-spin" /> : <X className="w-4 h-4" />}
                   Sí, cancelar
